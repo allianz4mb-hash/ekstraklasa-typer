@@ -35,19 +35,8 @@ def oblicz_punkty_za_mecz(typ_h, typ_a, wynik_h, wynik_a):
   return 0
 
 
-def render_ranking(wszystkie_mecze):
-  gracze = database.pobierz_liste_graczy()
-  wszystkie_typy = database.pobierz_wszystkie_typy()
-  info_gracze = database.pobierz_informacje_o_graczach()
-  kluby_mapa = database.pobierz_mapa_klubow_logo(wszystkie_mecze)
-
-  if not gracze:
-    st.info("Brak zarejestrowanych graczy w bazie.")
-    return
-
-  mapa_meczow = {str(m["id"]): m for m in wszystkie_mecze}
-  aktualna_kolejka_nr = utils.wyznacz_aktualna_kolejke(wszystkie_mecze)
-
+def wylicz_klasyfikacje(gracze, rekordy_ft, info_gracze):
+  """Wylicza posortowaną tabelę według 5-stopniowej hierarchii z regulaminu."""
   statystyki = {
       g: {
           "Gracz": g,
@@ -57,89 +46,45 @@ def render_ranking(wszystkie_mecze):
           "Mecze": 0,
           "Suma_Bledow": 0,
           "Turbokozak": 0,
-          "Klub": info_gracze.get(g, {}).get("ulubiony_klub", ""),
+          "Klub": (info_gracze.get(g) or {}).get("ulubiony_klub", ""),
       }
       for g in gracze
   }
 
-  # Zbieranie punktow i aktywnosci w poszczegolnych kolejkach (do Turbokozaka i historii)
   punkty_w_kolejce = {}
   mecze_w_kolejce = {}
   rozegrane_kolejki_set = set()
 
-  for t in wszystkie_typy:
-    nick = t.get("gracz_nick")
-    mecz_id = str(t.get("mecz_id"))
+  for r in rekordy_ft:
+    nick = r["nick"]
+    pts = r["pts"]
+    blad = r["blad"]
+    nr_kolejki = r["nr_kolejki"]
 
-    if nick not in statystyki:
-      continue
+    statystyki[nick]["Mecze"] += 1
+    statystyki[nick]["Punkty"] += pts
+    statystyki[nick]["Suma_Bledow"] += blad
 
-    if mecz_id in mapa_meczow:
-      mecz = mapa_meczow[mecz_id]
+    if pts == 3:
+      statystyki[nick]["Dokładne"] += 1
+    elif pts == 1:
+      statystyki[nick]["Trafione"] += 1
 
-      status_meczu = str(mecz.get("status", "")).upper()
-      if status_meczu != "FT":
-        continue
+    rozegrane_kolejki_set.add(nr_kolejki)
 
-      gole_h = mecz.get("gole_gospodarze")
-      gole_a = mecz.get("gole_goscie")
-      wynik_str = str(mecz.get("wynik", ""))
+    if nr_kolejki not in punkty_w_kolejce:
+      punkty_w_kolejce[nr_kolejki] = {}
+      mecze_w_kolejce[nr_kolejki] = {}
 
-      if (gole_h is None or gole_a is None) and ":" in wynik_str:
-        parts = wynik_str.split(":")
-        try:
-          gole_h = int(parts[0].strip())
-          gole_a = int(parts[1].strip())
-        except Exception:
-          pass
+    punkty_w_kolejce[nr_kolejki][nick] = (
+        punkty_w_kolejce[nr_kolejki].get(nick, 0) + pts
+    )
+    mecze_w_kolejce[nr_kolejki][nick] = (
+        mecze_w_kolejce[nr_kolejki].get(nick, 0) + 1
+    )
 
-      typ_h = t.get("typ_gospodarze")
-      typ_a = t.get("typ_goscie")
-
-      if (
-          gole_h is not None
-          and gole_a is not None
-          and typ_h is not None
-          and typ_a is not None
-      ):
-        try:
-          typ_h_int, typ_a_int = int(typ_h), int(typ_a)
-          gole_h_int, gole_a_int = int(gole_h), int(gole_a)
-        except (ValueError, TypeError):
-          continue
-
-        pts = oblicz_punkty_za_mecz(
-            typ_h_int, typ_a_int, gole_h_int, gole_a_int
-        )
-        blad = abs(typ_h_int - gole_h_int) + abs(typ_a_int - gole_a_int)
-
-        statystyki[nick]["Mecze"] += 1
-        statystyki[nick]["Punkty"] += pts
-        statystyki[nick]["Suma_Bledow"] += blad
-
-        if pts == 3:
-          statystyki[nick]["Dokładne"] += 1
-        elif pts == 1:
-          statystyki[nick]["Trafione"] += 1
-
-        nr_kolejki = utils.wyciagnij_numer_kolejki(mecz.get("kolejka"))
-        rozegrane_kolejki_set.add(nr_kolejki)
-
-        if nr_kolejki not in punkty_w_kolejce:
-          punkty_w_kolejce[nr_kolejki] = {}
-          mecze_w_kolejce[nr_kolejki] = {}
-
-        punkty_w_kolejce[nr_kolejki][nick] = (
-            punkty_w_kolejce[nr_kolejki].get(nick, 0) + pts
-        )
-        mecze_w_kolejce[nr_kolejki][nick] = (
-            mecze_w_kolejce[nr_kolejki].get(nick, 0) + 1
-        )
-
-  # Kolejki posortowane od najnowszej do najstarszej
   rozegrane_kolejki = sorted(rozegrane_kolejki_set, reverse=True)
 
-  # Zliczanie tytulow Turbokozaka Kolejki
   for nr_kol in rozegrane_kolejki:
     aktywni = {
         g: punkty_w_kolejce[nr_kol].get(g, 0)
@@ -152,7 +97,6 @@ def render_ranking(wszystkie_mecze):
         if pkt_kol == max_pkt_kol:
           statystyki[g]["Turbokozak"] += 1
 
-  # Wyznaczenie danych pomocniczych do sortowania
   for g, s in statystyki.items():
     s["Sredni_Blad"] = (
         s["Suma_Bledow"] / s["Mecze"] if s["Mecze"] > 0 else float("inf")
@@ -180,11 +124,99 @@ def render_ranking(wszystkie_mecze):
         s["Mecze"],
     )
 
-  posortowani = sorted(
-      statystyki.values(), key=klucz_sortowania, reverse=True
-  )
-  df = pd.DataFrame(posortowani)
+  return sorted(statystyki.values(), key=klucz_sortowania, reverse=True)
 
+
+def render_ranking(wszystkie_mecze):
+  gracze = database.pobierz_liste_graczy()
+  wszystkie_typy = database.pobierz_wszystkie_typy()
+  info_gracze = database.pobierz_informacje_o_graczach()
+  kluby_mapa = database.pobierz_mapa_klubow_logo(wszystkie_mecze)
+
+  if not gracze:
+    st.info("Brak zarejestrowanych graczy w bazie.")
+    return
+
+  mapa_meczow = {str(m["id"]): m for m in wszystkie_mecze}
+  gracze_set = set(gracze)
+  aktualna_kolejka_nr = utils.wyznacz_aktualna_kolejke(wszystkie_mecze)
+
+  rekordy_ft = []
+  rozegrane_kolejki_set = set()
+
+  for t in wszystkie_typy:
+    nick = t.get("gracz_nick")
+    mecz_id = str(t.get("mecz_id"))
+
+    if nick not in gracze_set or mecz_id not in mapa_meczow:
+      continue
+
+    mecz = mapa_meczow[mecz_id]
+    if str(mecz.get("status", "")).upper() != "FT":
+      continue
+
+    gole_h = mecz.get("gole_gospodarze")
+    gole_a = mecz.get("gole_goscie")
+    wynik_str = str(mecz.get("wynik", ""))
+
+    if (gole_h is None or gole_a is None) and ":" in wynik_str:
+      parts = wynik_str.split(":")
+      try:
+        gole_h = int(parts[0].strip())
+        gole_a = int(parts[1].strip())
+      except Exception:
+        pass
+
+    typ_h = t.get("typ_gospodarze")
+    typ_a = t.get("typ_goscie")
+
+    if (
+        gole_h is not None
+        and gole_a is not None
+        and typ_h is not None
+        and typ_a is not None
+    ):
+      try:
+        typ_h_int, typ_a_int = int(typ_h), int(typ_a)
+        gole_h_int, gole_a_int = int(gole_h), int(gole_a)
+      except (ValueError, TypeError):
+        continue
+
+      pts = oblicz_punkty_za_mecz(
+          typ_h_int, typ_a_int, gole_h_int, gole_a_int
+      )
+      blad = abs(typ_h_int - gole_h_int) + abs(typ_a_int - gole_a_int)
+      nr_kolejki = utils.wyciagnij_numer_kolejki(mecz.get("kolejka"))
+
+      rekordy_ft.append({
+          "nick": nick,
+          "nr_kolejki": nr_kolejki,
+          "pts": pts,
+          "blad": blad,
+      })
+      rozegrane_kolejki_set.add(nr_kolejki)
+
+  posortowani = wylicz_klasyfikacje(gracze, rekordy_ft, info_gracze)
+
+  # Porównanie pozycji względem stanu sprzed ostatniej rozegranej kolejki
+  rozegrane_kolejki = sorted(rozegrane_kolejki_set)
+  poprzednie_miejsca = {}
+  kolejka_bazowa_nr = None
+
+  if len(rozegrane_kolejki) >= 2:
+    ostatnia_nr = rozegrane_kolejki[-1]
+    kolejka_bazowa_nr = rozegrane_kolejki[-2]
+    rekordy_poprzednie = [
+        r for r in rekordy_ft if r["nr_kolejki"] < ostatnia_nr
+    ]
+    posortowani_poprzednio = wylicz_klasyfikacje(
+        gracze, rekordy_poprzednie, info_gracze
+    )
+    poprzednie_miejsca = {
+        s["Gracz"]: idx + 1 for idx, s in enumerate(posortowani_poprzednio)
+    }
+
+  df = pd.DataFrame(posortowani)
   l_graczy = len(df)
 
   css_style = """<style>
@@ -267,12 +299,47 @@ def render_ranking(wszystkie_mecze):
     color: #ffffff;
 }
 .cell-pos {
-    width: 35px;
+    width: 68px;
+    text-align: center;
+    padding: 0 4px 0 8px;
+    white-space: nowrap;
+    border-top-left-radius: 6px;
+    border-bottom-left-radius: 6px;
+}
+.pos-wrap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+}
+.pos-num {
+    min-width: 18px;
     text-align: center;
     font-size: 16px;
     font-weight: 900;
-    border-top-left-radius: 6px;
-    border-bottom-left-radius: 6px;
+}
+.trend-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    padding: 2px 5px;
+    border-radius: 999px;
+    background: rgba(6, 12, 20, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1.1;
+    letter-spacing: 0;
+}
+.trend-up {
+    color: #4ade80;
+}
+.trend-down {
+    color: #ff6b6b;
+}
+.trend-same {
+    color: #cbd5e1;
 }
 .cell-logo {
     width: 35px;
@@ -291,28 +358,35 @@ def render_ranking(wszystkie_mecze):
 }
 .cell-pts {
     text-align: center;
-    width: 65px;
+    width: 60px;
     font-size: 18px;
     font-weight: 900;
 }
 .cell-stat {
     text-align: center;
-    width: 55px;
+    width: 50px;
     font-size: 13px;
     opacity: 0.85;
 }
 .cell-stat-last {
     text-align: center;
-    width: 55px;
+    width: 50px;
     font-size: 13px;
     opacity: 0.85;
     border-top-right-radius: 6px;
     border-bottom-right-radius: 6px;
 }
+.trend-legend {
+    margin-top: 8px;
+    text-align: right;
+    color: #8f9bba;
+    font-size: 11px;
+    font-weight: 600;
+}
 </style>"""
 
   tv_header_html = (
-      f'<div class="tv-header"><div><div class="tv-logo-sub">PKO BANK'
+      '<div class="tv-header"><div><div class="tv-logo-sub">PKO BANK'
       ' POLSKI</div><div class="tv-logo-title">⚽'
       f' EKSTRAKLAPA</div></div><div class="tv-round-badge">{aktualna_kolejka_nr}.'
       ' KOLEJKA</div></div>'
@@ -343,10 +417,42 @@ def render_ranking(wszystkie_mecze):
     else:
       klasa_pos = "pos-srodek"
 
+    if nick in poprzednie_miejsca:
+      poprz = poprzednie_miejsca[nick]
+      roznica = poprz - miejsce
+      if roznica > 0:
+        tooltip = (
+            f"Awans o {roznica} (poprzednio: {poprz}. miejsce po"
+            f" {kolejka_bazowa_nr}. kolejce)"
+        )
+        trend_html = (
+            f'<span class="trend-badge trend-up" title="{tooltip}">'
+            f'▲{roznica}</span>'
+        )
+      elif roznica < 0:
+        tooltip = (
+            f"Spadek o {abs(roznica)} (poprzednio: {poprz}. miejsce po"
+            f" {kolejka_bazowa_nr}. kolejce)"
+        )
+        trend_html = (
+            f'<span class="trend-badge trend-down" title="{tooltip}">'
+            f'▼{abs(roznica)}</span>'
+        )
+      else:
+        tooltip = (
+            f"Bez zmian (poprzednio: {poprz}. miejsce po"
+            f" {kolejka_bazowa_nr}. kolejce)"
+        )
+        trend_html = (
+            f'<span class="trend-badge trend-same" title="{tooltip}">•</span>'
+        )
+    else:
+      trend_html = ""
+
     row_html = (
-        f'<tr class="ekstraklasa-row {klasa_pos}"><td'
-        f' class="cell-pos">{miejsce}</td><td'
-        f' class="cell-logo">{logo_img}</td><td'
+        f'<tr class="ekstraklasa-row {klasa_pos}"><td class="cell-pos">'
+        f'<div class="pos-wrap"><span class="pos-num">{miejsce}</span>'
+        f'{trend_html}</div></td><td class="cell-logo">{logo_img}</td><td'
         f' class="cell-nick">{nick}</td><td class="cell-pts">{pts}</td><td'
         f' class="cell-stat">{dok}</td><td class="cell-stat">{traf}</td><td'
         f' class="cell-stat-last">{mcz}</td></tr>'
@@ -354,6 +460,22 @@ def render_ranking(wszystkie_mecze):
     html_rows.append(row_html)
 
   rows_combined = "".join(html_rows)
+
+  if kolejka_bazowa_nr is not None:
+    legend_html = (
+        '<div class="trend-legend">'
+        f'Zmiana pozycji względem stanu po {kolejka_bazowa_nr}. kolejce: '
+        '<span class="trend-up">▲</span> awans · '
+        '<span class="trend-down">▼</span> spadek · '
+        '<span class="trend-same">•</span> bez zmian'
+        '</div>'
+    )
+  else:
+    legend_html = (
+        '<div class="trend-legend">'
+        'Strzałki zmian pozycji pojawią się od 2. rozegranej kolejki.'
+        '</div>'
+    )
 
   full_html = (
       f"{css_style}<div"
@@ -366,7 +488,7 @@ def render_ranking(wszystkie_mecze):
       ' class="ekstraklasa-header" style="text-align:center;">3PKT</th><th'
       ' class="ekstraklasa-header" style="text-align:center;">1PKT</th><th'
       ' class="ekstraklasa-header"'
-      f' style="text-align:center;">MECZE</th></tr></thead><tbody>{rows_combined}</tbody></table></div>'
+      f' style="text-align:center;">MECZE</th></tr></thead><tbody>{rows_combined}</tbody></table>{legend_html}</div>'
   )
 
   st.markdown(full_html, unsafe_allow_html=True)
