@@ -311,3 +311,57 @@ def zapisz_status_wplat(mapa_wplat):
     return True
   except Exception:
     return False
+
+def pobierz_podsumowanie_kolejki(kolejka):
+  try:
+    res = (
+        db.table("podsumowania")
+        .select("*")
+        .eq("kolejka", int(kolejka))
+        .execute()
+    )
+    if res.data:
+      return res.data[0]
+    return None
+  except Exception:
+    return None
+
+
+def pobierz_wszystkie_podsumowania(tylko_opublikowane=False):
+  try:
+    zapytanie = db.table("podsumowania").select("*")
+    if tylko_opublikowane:
+      zapytanie = zapytanie.eq("opublikowane", True)
+    res = zapytanie.order("kolejka", desc=True).execute()
+    return res.data or []
+  except Exception:
+    return []
+
+
+def zapisz_podsumowanie_kolejki(
+    kolejka, tytul, tresc, notka_admina="", opublikowane=False
+):
+  try:
+    teraz_utc = datetime.now(ZoneInfo("UTC")).isoformat()
+    rekord = {
+        "kolejka": int(kolejka),
+        "tytul": str(tytul).strip(),
+        "tresc": str(tresc).strip(),
+        "notka_admina": str(notka_admina or "").strip(),
+        "opublikowane": bool(opublikowane),
+        "zaktualizowano": teraz_utc,
+    }
+    db.table("podsumowania").upsert(rekord, on_conflict="kolejka").execute()
+    return True
+  except Exception as e:
+    st.error(f"Błąd zapisu podsumowania: {str(e)}")
+    return False
+
+
+def usun_podsumowanie_kolejki(kolejka):
+  try:
+    db.table("podsumowania").delete().eq("kolejka", int(kolejka)).execute()
+    return True
+  except Exception as e:
+    st.error(f"Błąd usuwania podsumowania: {str(e)}")
+    return False
