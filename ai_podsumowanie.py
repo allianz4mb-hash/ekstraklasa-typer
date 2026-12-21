@@ -1,12 +1,14 @@
 import html
 import json
+import random
 import re
 import requests
 import streamlit as st
 import utils
 from views.ranking import oblicz_punkty_za_mecz, wylicz_klasyfikacje
 
-GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+GEMINI_BASE_URL = "[https://generativelanguage.googleapis.com/v1beta](https://generativelanguage.googleapis.com/v1beta)"
+PREFEROWANY_MODEL = "models/gemini-3.5-flash-lite"
 
 WYKLUCZONE_SLOWA_MODELU = (
     "embedding",
@@ -23,6 +25,40 @@ WYKLUCZONE_SLOWA_MODELU = (
     "dialog",
     "native-audio",
     "research",
+    "thinking",
+)
+
+FORMATY_PRASOWKI = (
+    (
+        "Klasyczne studio Liga+ Extra: dynamiczny wstęp o nastrojach w kolejce,"
+        " potem najciekawsze zwroty w tabeli i na koniec krótka zapowiedź"
+        " kolejnego weekendu."
+    ),
+    (
+        "Pilny flesz redakcyjny: zacznij od największej sensacji lub głównego"
+        " ruchu w tabeli, jak z paska 'Z ostatniej chwili', potem krótko"
+        " rozlicz resztę bohaterów i pechowców."
+    ),
+    (
+        "Rozdanie mini-nagród kolejki: wymyśl 3-4 lekkie, piłkarskie kategorie"
+        " (inne niż w poprzednich wydaniach) i pod każdą w 2 zdaniach"
+        " skomentuj fakty z raportu."
+    ),
+    (
+        "Opowieść z szatni i taktycznej tablicy: skup się na jednym głównym"
+        " pojedynku kolejki albo starciu 'serce vs rozum', a pozostałe wątki"
+        " wpleć wokół niego."
+    ),
+    (
+        "List otwarty komentatora: zwróć się bezpośrednio do grupy, zaczep z"
+        " uśmiechem największych wygranych, pechowców oraz tych, którzy"
+        " zaspali z typowaniem."
+    ),
+    (
+        "Prasówka przez pryzmat wyścigu o tytuł i walki o utrzymanie: najpierw"
+        " rzut oka na cały obraz rundy, potem konkretne dowody z tej kolejki"
+        " (serie, rekordy, rodzynki)."
+    ),
 )
 
 
@@ -37,14 +73,22 @@ def pobierz_klucz_gemini():
 def _ocen_model_gemini(nazwa_modelu):
   """Wyższa krotka oznacza bardziej preferowany model do podsumowań."""
   low = nazwa_modelu.lower()
-  m = re.search(r"gemini-(\d+(?:\.\d+)?)", low)
-  wersja = float(m.group(1)) if m else 0.0
+  dokladny_ulubiony = 1 if low == PREFEROWANY_MODEL else 0
+  jest_flash_lite = 1 if "flash-lite" in low else 0
   jest_flash = 1 if "flash" in low else 0
-  nie_lite = 1 if "lite" not in low else 0
   stabilny = (
       0 if any(x in low for x in ("preview", "exp", "alpha", "beta")) else 1
   )
-  return (jest_flash, nie_lite, stabilny, wersja, nazwa_modelu)
+  m = re.search(r"gemini-(\d+(?:\.\d+)?)", low)
+  wersja = float(m.group(1)) if m else 0.0
+  return (
+      dokladny_ulubiony,
+      jest_flash_lite,
+      stabilny,
+      jest_flash,
+      wersja,
+      nazwa_modelu,
+  )
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -797,54 +841,68 @@ def generuj_prasowke_ai(
         "Brak klucza GEMINI_API_KEY w Streamlit Secrets.",
     )
 
-  if not model_name:
-    dostepne = pobierz_dostepne_modele_gemini(api_key)
-    if dostepne:
-      model_name = dostepne[0]
-    else:
-      return (
-          False,
-          "",
-          "",
-          "Nie udało się pobrać listy modeli z Google AI Studio. Sprawdź klucz"
-          " API w Streamlit Secrets.",
-      )
+  dostepne = pobierz_dostepne_modele_gemini(api_key)
+  kandydaci_modeli = []
 
-  if not model_name.startswith("models/"):
-    model_name = f"models/{model_name}"
+  if model_name:
+    pelna = (
+        model_name if model_name.startswith("models/") else f"models/{model_name}"
+    )
+    kandydaci_modeli.append(pelna)
+  for m in dostepne:
+    if m not in kandydaci_modeli:
+      kandydaci_modeli.append(m)
+
+  if not kandydaci_modeli:
+    return (
+        False,
+        "",
+        "",
+        "Nie udało się pobrać listy modeli z Google AI Studio. Sprawdź klucz"
+        " API w Streamlit Secrets.",
+    )
+
+  # Maksymalnie 2 próby: wybrany model + 1 model zapasowy na wypadek timeoutu / 429 / 503
+  kandydaci_modeli = kandydaci_modeli[:2]
 
   if "Krótka" in styl_opis:
     instrukcja_dlugosci = (
         "Długość: ok. 110-160 słów. Krótko, dynamicznie, idealnie do wrzucenia"
         " na Messengera bez przewijania."
     )
-    temperatura = 0.85
+    temperatura = 0.9
   elif "Mocniejsza" in styl_opis:
     instrukcja_dlugosci = (
         "Długość: ok. 200-280 słów. Więcej sportowej szyderki, błyskotliwych"
         " porównań i lekkich docinków dla pechowców oraz zapominalskich, ale"
         " wciąż sympatycznie i z klasą."
     )
-    temperatura = 1.0
+    temperatura = 1.05
   else:
     instrukcja_dlugosci = (
         "Długość: ok. 180-260 słów. 3-4 krótkie, wartkie akapity z oszczędnymi"
         " emoji."
     )
-    temperatura = 0.9
+    temperatura = 0.95
+
+  wylosowany_format = random.choice(FORMATY_PRASOWKI)
 
   system_instruction = f"""Jesteś prowadzącym i felietonistą ligowego studia "Liga+ Extra" dla prywatnej grupy znajomych grających w "Ekstraklapa Typer" (PKO BP Ekstraklasa).
 Twój styl: półprofesjonalny komentarz sportowy połączony z ciętym, ale sympatycznym humorem (kolejka cudów, autobus w polu karnym, winda w górę, strefa spadkowa, puchary, chłodna kalkulacja vs serce kibica).
+
+Koncepcja i forma tego wydania:
+{wylosowany_format}
 
 Zasady twarde:
 1. Opieraj się WYŁĄCZNIE na faktach i liczbach z dostarczonego raportu JSON. Nigdy nie wymyślaj wyników meczów, punktów, miejsc ani nazwisk.
 2. Możesz lekko podszczypywać i żartować z formy, słabej kolejki, błędnych typów na ulubiony klub czy zgapionych/nieoddanych typów ("sami sobie winni, tabela nie bierze jeńców, pewnie żałują"), ale trzymaj się wyłącznie sportu i zabawy. Zero ataków osobistych i zero niemiłego tonu.
 3. Wykorzystaj najciekawsze wątki z kolejki ORAZ szerszy kontekst całej rundy: zmiany w tabeli, ścisk punktowy, rozstrzygnięcia dogrywki (np. 3 pkt, Turbokozak, mały błąd), serie, rekordy, rodzynki, mecz-pułapkę, typowanie ulubionego klubu oraz ewentualne nawiązania do poprzednich prasówek. Nie musisz na siłę wymieniać każdej osoby z tabeli; skup się na historiach, które naprawdę robią robotę.
-4. Jeśli w raporcie są mecze przełożone lub nierozegrane, krótko o tym wspomnij, żeby nikt się nie zdziwił.
-5. Jeśli użytkownik przekazał notkę admina, wpleć ją naturalnie jako smaczek z szatni.
-6. Nie używaj składni Markdown typu **pogrubienie**, *kursywa*, # nagłówki ani list z gwiazdkami. Pisz czystym tekstem z naturalnymi akapitami i umiarkowaną liczbą emoji, tak aby tekst wyglądał świetnie także po wklejeniu do Messengera.
-7. Nie używaj długich pauz typu "—" (em-dash). Zamiast nich stosuj przecinki, dwukropki lub kropki.
-8. {instrukcja_dlugosci}
+4. Nie powtarzaj układu akapitów, stylu otwarcia, porównań ani puent z poprzednich opublikowanych prasówek. Traktuj je tylko jako pamięć wątków (do ewentualnego nawiązania fabularnego), a nie jako szablon do skopiowania.
+5. Jeśli w raporcie są mecze przełożone lub nierozegrane, krótko o tym wspomnij, żeby nikt się nie zdziwił.
+6. Jeśli użytkownik przekazał notkę admina, wpleć ją naturalnie jako smaczek z szatni.
+7. Nie używaj składni Markdown typu **pogrubienie**, *kursywa*, # nagłówki ani list z gwiazdkami. Pisz czystym tekstem z naturalnymi akapitami i umiarkowaną liczbą emoji, tak aby tekst wyglądał świetnie także po wklejeniu do Messengera.
+8. Nie używaj długich pauz typu "—" (em-dash). Zamiast nich stosuj przecinki, dwukropki lub kropki.
+9. {instrukcja_dlugosci}
 
 Zwróć wyłącznie obiekt JSON o dokładnie dwóch polach:
 - "tytul": chwytliwy, prasowy tytuł kolejki (maks. ok. 8-12 słów, bez emoji na początku lub maksymalnie jedno)
@@ -890,88 +948,97 @@ Zwróć wyłącznie obiekt JSON o dokładnie dwóch polach:
       },
   }
 
-  try:
-    resp = requests.post(
-        f"{GEMINI_BASE_URL}/{model_name}:generateContent",
-        headers={
-            "x-goog-api-key": api_key,
-            "Content-Type": "application/json",
-        },
-        json=body,
-        timeout=60,
-    )
+  ostatni_blad = ""
+  for idx, aktualny_model in enumerate(kandydaci_modeli):
+    try:
+      resp = requests.post(
+          f"{GEMINI_BASE_URL}/{aktualny_model}:generateContent",
+          headers={
+              "x-goog-api-key": api_key,
+              "Content-Type": "application/json",
+          },
+          json=body,
+          timeout=45,
+      )
 
-    if resp.status_code != 200:
-      try:
-        err_msg = resp.json().get("error", {}).get("message", resp.text[:300])
-      except Exception:
-        err_msg = resp.text[:300]
-      if resp.status_code in (401, 403):
+      if resp.status_code != 200:
+        try:
+          err_msg = resp.json().get("error", {}).get("message", resp.text[:300])
+        except Exception:
+          err_msg = resp.text[:300]
+
+        if resp.status_code in (401, 403):
+          return (
+              False,
+              "",
+              "",
+              f"Odrzucono klucz API ({resp.status_code}): {err_msg}",
+          )
+        if resp.status_code in (429, 500, 503):
+          ostatni_blad = (
+              f"Chwilowy błąd Gemini ({resp.status_code}, model"
+              f" {aktualny_model}): {err_msg}"
+          )
+          if idx + 1 < len(kandydaci_modeli):
+            continue
+          return False, "", "", ostatni_blad
         return (
             False,
             "",
             "",
-            f"Odrzucono klucz API ({resp.status_code}): {err_msg}",
+            f"Błąd Gemini API ({resp.status_code}, model {aktualny_model}):"
+            f" {err_msg}",
         )
-      if resp.status_code == 429:
+
+      wynik = resp.json()
+      kandydaci = wynik.get("candidates", [])
+      if not kandydaci:
+        ostatni_blad = (
+            f"Model {aktualny_model} nie zwrócił żadnej odpowiedzi (puste"
+            " candidates)."
+        )
+        if idx + 1 < len(kandydaci_modeli):
+          continue
+        return False, "", "", ostatni_blad
+
+      parts = kandydaci[0].get("content", {}).get("parts", [])
+      tekst = "".join(
+          p.get("text", "")
+          for p in parts
+          if not p.get("thought") and "text" in p
+      ).strip()
+
+      if not tekst:
+        ostatni_blad = f"Odpowiedź modelu {aktualny_model} była pusta."
+        if idx + 1 < len(kandydaci_modeli):
+          continue
+        return False, "", "", ostatni_blad
+
+      tytul, tresc = _parsuj_odpowiedz_json(tekst)
+      tytul = wyczysc_do_messengera(tytul)
+      tresc = wyczysc_do_messengera(tresc)
+
+      if not tresc:
         return (
             False,
             "",
             "",
-            "Przekroczono chwilowy limit darmowego API (429). Odczekaj chwilę i"
-            f" spróbuj ponownie. Szczegóły: {err_msg}",
+            "Nie udało się odczytać treści z odpowiedzi modelu.",
         )
-      return (
-          False,
-          "",
-          "",
-          f"Błąd Gemini API ({resp.status_code}, model {model_name}):"
-          f" {err_msg}",
+
+      return True, tytul, tresc, ""
+
+    except requests.Timeout:
+      ostatni_blad = (
+          f"Przekroczono czas oczekiwania dla modelu {aktualny_model} (45 s)."
       )
+      if idx + 1 < len(kandydaci_modeli):
+        continue
+      return False, "", "", ostatni_blad
+    except Exception as e:
+      return False, "", "", f"Błąd połączenia z Gemini API: {str(e)}"
 
-    wynik = resp.json()
-    kandydaci = wynik.get("candidates", [])
-    if not kandydaci:
-      return (
-          False,
-          "",
-          "",
-          "Gemini nie zwróciło żadnej odpowiedzi (puste candidates). Spróbuj"
-          " wygenerować ponownie.",
-      )
-
-    parts = kandydaci[0].get("content", {}).get("parts", [])
-    tekst = "".join(
-        p.get("text", "") for p in parts if not p.get("thought") and "text" in p
-    ).strip()
-
-    if not tekst:
-      return (
-          False,
-          "",
-          "",
-          "Odpowiedź Gemini była pusta. Spróbuj ponownie lub zmień model.",
-      )
-
-    tytul, tresc = _parsuj_odpowiedz_json(tekst)
-    tytul = wyczysc_do_messengera(tytul)
-    tresc = wyczysc_do_messengera(tresc)
-
-    if not tresc:
-      return False, "", "", "Nie udało się odczytać treści z odpowiedzi modelu."
-
-    return True, tytul, tresc, ""
-
-  except requests.Timeout:
-    return (
-        False,
-        "",
-        "",
-        "Przekroczono czas oczekiwania na odpowiedź Gemini (60 s). Spróbuj"
-        " ponownie.",
-    )
-  except Exception as e:
-    return False, "", "", f"Błąd połączenia z Gemini API: {str(e)}"
+  return False, "", "", ostatni_blad or "Nie udało się wygenerować prasówki."
 
 
 def formatuj_karte_prasowki_html(kolejka, tytul, tresc, zaktualizowano=""):
