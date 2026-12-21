@@ -4,11 +4,62 @@ import streamlit as st
 import utils
 
 
+def dodaj_miejsca_ex_aequo(df, klucze_remisu):
+  """Dodaje kolumnę '#' z miejscami ex aequo (np. 1, 1, 3) dla posortowanego DataFrame."""
+  miejsca = []
+  poprzedni_klucz = None
+  aktualne_miejsce = 1
+
+  for idx, (_, row) in enumerate(df.iterrows()):
+    klucz = tuple(row[k] for k in klucze_remisu)
+    if klucz != poprzedni_klucz:
+      aktualne_miejsce = idx + 1
+      poprzedni_klucz = klucz
+    miejsca.append(aktualne_miejsce)
+
+  df_out = df.copy()
+  df_out.insert(0, "#", miejsca)
+  return df_out
+
+
+def formatuj_liderow(lista_nickow):
+  """Ładnie formatuje listę liderów na kafelku, gdy jest remis na 1. miejscu."""
+  if not lista_nickow:
+    return "-"
+  if len(lista_nickow) <= 2:
+    return ", ".join(lista_nickow)
+  return f"{lista_nickow[0]} (+{len(lista_nickow) - 1})"
+
+
+def renderuj_naglowek_sekcji(tytul, typ_badge, tekst_badge):
+  """Wyświetla nagłówek mini-rankingu wraz z czytelną etykietą jego roli."""
+  if typ_badge == "ranking":
+    kolor_tla = "#0e7490"
+    kolor_tekstu = "#ffffff"
+    ikona = "🏆"
+  else:
+    kolor_tla = "#475569"
+    kolor_tekstu = "#f1f5f9"
+    ikona = "👀"
+
+  st.markdown(
+      f'<div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; '
+      f'margin-top:10px; margin-bottom:2px;">'
+      f'<span style="font-size:1.25rem; font-weight:700; line-height:1.2;">{tytul}</span>'
+      f'<span style="background:{kolor_tla}; color:{kolor_tekstu}; '
+      f'font-size:10px; font-weight:700; letter-spacing:0.4px; padding:3px 9px; '
+      f'border-radius:999px; text-transform:uppercase; white-space:nowrap;">'
+      f'{ikona} {tekst_badge}</span>'
+      f'</div>',
+      unsafe_allow_html=True,
+  )
+
+
 def render_statystyki(wszystkie_mecze):
   st.header("📊 Centrum Statystyk i Hala Sław")
   st.caption(
-      "Dodatkowe klasyfikacje i ciekawostki z całej rundy. Każdy znajdzie tu"
-      " kategorię dla siebie!"
+      "Dodatkowe klasyfikacje i ciekawostki z całej rundy. Przy identycznych"
+      " wynikach gracze zajmują miejsca ex aequo."
   )
 
   gracze = database.pobierz_liste_graczy()
@@ -27,7 +78,6 @@ def render_statystyki(wszystkie_mecze):
 
   mapa_meczow = {str(m["id"]): m for m in wszystkie_mecze}
 
-  # Inicjalizacja licznikow dla kazdego gracza
   stats = {
       g: {
           "Gracz": g,
@@ -36,7 +86,9 @@ def render_statystyki(wszystkie_mecze):
           "Dokladne": 0,
           "Suma_Bledow": 0,
           "Turbokozak": 0,
+          "Turbokozak_Pkt": 0,
           "Mister_Pudlo": 0,
+          "Mister_Pudlo_Pkt": 0,
           "Trafione_Remisy": 0,
           "Max_Seria": 0,
           "Aktualna_Seria": 0,
@@ -131,7 +183,7 @@ def render_statystyki(wszystkie_mecze):
     )
     return
 
-  # Zliczanie Turbokozakow, Mister Pudlo oraz rekordow kolejki
+  # Zliczanie Turbokozakow, Mister Pudlo (wraz z punktami z tych kolejek) oraz rekordow
   rekordy_kolejki = []
 
   for nr_kol in rozegrane_kolejki:
@@ -149,8 +201,10 @@ def render_statystyki(wszystkie_mecze):
     for g, pkt_kol in aktywni.items():
       if pkt_kol == max_pkt:
         stats[g]["Turbokozak"] += 1
+        stats[g]["Turbokozak_Pkt"] += pkt_kol
       if max_pkt != min_pkt and pkt_kol == min_pkt:
         stats[g]["Mister_Pudlo"] += 1
+        stats[g]["Mister_Pudlo_Pkt"] += pkt_kol
 
       rekordy_kolejki.append({
           "Gracz": g,
@@ -187,94 +241,199 @@ def render_statystyki(wszystkie_mecze):
         mecze_w_kolejce[k].get(g, 0) for k in ostatnie_3
     )
 
-  # --- PODSUMOWANIE LIDEROW KATEGORII (KAFELKI NA GORZE) ---
+  # --- PODSUMOWANIE LIDEROW KATEGORII (KAFELKI NA GORZE Z OBSLUGA REMISOW) ---
   aktywni_ogolem = [s for s in stats.values() if s["Mecze"] > 0]
 
-  if aktywni_ogolem:
-    lider_kozak = max(
-        aktywni_ogolem, key=lambda x: (x["Turbokozak"], x["Punkty"])
+  if aktywni_ogolem and rekordy_kolejki:
+    best_kozak_key = max(
+        (s["Turbokozak"], s["Turbokozak_Pkt"]) for s in aktywni_ogolem
     )
-    lider_snajper = min(
-        aktywni_ogolem,
-        key=lambda x: (x["Suma_Bledow"] / x["Mecze"], -x["Mecze"]),
+    liderzy_kozak = [
+        s["Gracz"]
+        for s in aktywni_ogolem
+        if (s["Turbokozak"], s["Turbokozak_Pkt"]) == best_kozak_key
+    ]
+
+    best_snajper_val = min(
+        round(s["Suma_Bledow"] / s["Mecze"], 2) for s in aktywni_ogolem
     )
-    lider_seria = max(
-        aktywni_ogolem, key=lambda x: (x["Max_Seria"], x["Aktualna_Seria"])
+    liderzy_snajper = [
+        s["Gracz"]
+        for s in aktywni_ogolem
+        if round(s["Suma_Bledow"] / s["Mecze"], 2) == best_snajper_val
+    ]
+
+    best_seria_key = max(
+        (s["Max_Seria"], s["Aktualna_Seria"]) for s in aktywni_ogolem
     )
-    najlepszy_rekord = max(
-        rekordy_kolejki, key=lambda x: (x["Punkty"], x["3 pkt"])
+    liderzy_seria = [
+        s["Gracz"]
+        for s in aktywni_ogolem
+        if (s["Max_Seria"], s["Aktualna_Seria"]) == best_seria_key
+    ]
+
+    best_rekord_key = max(
+        (r["Punkty"], r["3 pkt"]) for r in rekordy_kolejki
+    )
+    liderzy_rekord = [
+        r
+        for r in rekordy_kolejki
+        if (r["Punkty"], r["3 pkt"]) == best_rekord_key
+    ]
+    rekord_nicki = list(dict.fromkeys(r["Gracz"] for r in liderzy_rekord))
+    rekord_opis = (
+        liderzy_rekord[0]["Kolejka"]
+        if len(liderzy_rekord) == 1
+        else f"{len(liderzy_rekord)}x wyrównany"
     )
 
     k1, k2, k3, k4 = st.columns(4)
     with k1:
       st.metric(
           "👑 Król Turbokozaków",
-          lider_kozak["Gracz"],
-          f"{lider_kozak['Turbokozak']} wygr. kolejek",
+          formatuj_liderow(liderzy_kozak),
+          f"{best_kozak_key[0]} wygr. ({best_kozak_key[1]} pkt)",
       )
     with k2:
-      sr_blad = lider_snajper["Suma_Bledow"] / lider_snajper["Mecze"]
       st.metric(
           "🎯 Najlepszy Snajper",
-          lider_snajper["Gracz"],
-          f"{sr_blad:.2f} błędu / mecz",
+          formatuj_liderow(liderzy_snajper),
+          f"{best_snajper_val:.2f} błędu / mecz",
       )
     with k3:
       st.metric(
           "🔥 Rekord Kolejki",
-          f"{najlepszy_rekord['Gracz']} ({najlepszy_rekord['Punkty']} pkt)",
-          najlepszy_rekord["Kolejka"],
+          f"{formatuj_liderow(rekord_nicki)} ({best_rekord_key[0]} pkt)",
+          rekord_opis,
       )
     with k4:
       st.metric(
           "⚡ Najdłuższa Seria",
-          lider_seria["Gracz"],
-          f"{lider_seria['Max_Seria']} meczów z rzędu",
+          formatuj_liderow(liderzy_seria),
+          f"{best_seria_key[0]} meczów z rzędu",
       )
 
   st.markdown("---")
+
+  # --- KROTKA LEGENDA ---
+  st.markdown(
+      '<div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px; '
+      'font-size:12px; margin-bottom:10px; opacity:0.95;">'
+      '<span><span style="background:#0e7490; color:#fff; font-size:10px; '
+      'font-weight:700; padding:2px 8px; border-radius:999px; '
+      'text-transform:uppercase; white-space:nowrap;">🏆 Dogrywka w tabeli</span> '
+      'wpływa na główny ranking przy remisie pkt</span>'
+      '<span><span style="background:#475569; color:#f1f5f9; font-size:10px; '
+      'font-weight:700; padding:2px 8px; border-radius:999px; '
+      'text-transform:uppercase; white-space:nowrap;">👀 Tylko do wglądu</span> '
+      'ciekawostka, nie liczy się do głównego rankingu</span>'
+      '<span><strong>★</strong> kolumna decyduje o kolejności w danej tabeli '
+      '(pozostałe są tylko informacyjne)</span>'
+      '</div>',
+      unsafe_allow_html=True,
+  )
 
   # --- RZAD 1: TURBOKOZAK I MISTER PUDLO ---
   col1, col2 = st.columns(2)
 
   with col1:
-    st.subheader("👑 Klasyfikacja Turbokozaków")
+    renderuj_naglowek_sekcji(
+        "👑 Klasyfikacja Turbokozaków", "ranking", "Dogrywka w tabeli #2"
+    )
+    st.caption(
+        "★ Kolejność: Tytuły → Pkt w wygranych. Do tabeli głównej wlicza się"
+        " sama liczba tytułów."
+    )
     df_kozak = pd.DataFrame([
         {
             "Gracz": s["Gracz"],
             "Tytuły": s["Turbokozak"],
-            "Punkty razem": s["Punkty"],
+            "Pkt w wygranych": (
+                str(s["Turbokozak_Pkt"]) if s["Turbokozak"] > 0 else "-"
+            ),
+            "_sort_pkt": s["Turbokozak_Pkt"] if s["Turbokozak"] > 0 else -1,
         }
         for s in stats.values()
     ]).sort_values(
-        by=["Tytuły", "Punkty razem"], ascending=[False, False]
+        by=["Tytuły", "_sort_pkt", "Gracz"], ascending=[False, False, True]
     )
-    df_kozak.insert(0, "#", range(1, len(df_kozak) + 1))
-    st.dataframe(df_kozak, use_container_width=True, hide_index=True)
+    df_kozak = dodaj_miejsca_ex_aequo(df_kozak, ["Tytuły", "_sort_pkt"])
+    df_kozak = df_kozak.drop(columns=["_sort_pkt"])
+    st.dataframe(
+        df_kozak,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Tytuły": st.column_config.NumberColumn(
+                label="Tytuły ★",
+                help=(
+                    "1. kryterium tutaj oraz 2. kryterium dogrywki w tabeli"
+                    " głównej."
+                ),
+            ),
+            "Pkt w wygranych": st.column_config.TextColumn(
+                label="Pkt w wygranych ★",
+                help=(
+                    "2. kryterium przy remisie w liczbie tytułów (nie wpływa"
+                    " na tabelę główną)."
+                ),
+            ),
+        },
+    )
 
   with col2:
-    st.subheader("🙈 Klasyfikacja Mister Pudło")
+    renderuj_naglowek_sekcji(
+        "🙈 Klasyfikacja Mister Pudło", "info", "Tylko do wglądu"
+    )
+    st.caption(
+        "★ Kolejność: Tytuły → Pkt w tych kolejkach (mniej pkt = wyżej)."
+    )
     df_pudlo = pd.DataFrame([
         {
             "Gracz": s["Gracz"],
             "Tytuły": s["Mister_Pudlo"],
-            "Mecze": s["Mecze"],
+            "Pkt w tych kolejkach": (
+                str(s["Mister_Pudlo_Pkt"]) if s["Mister_Pudlo"] > 0 else "-"
+            ),
+            "_sort_pkt": (
+                s["Mister_Pudlo_Pkt"] if s["Mister_Pudlo"] > 0 else 999999
+            ),
         }
         for s in stats.values()
     ]).sort_values(
-        by=["Tytuły", "Mecze"], ascending=[False, False]
+        by=["Tytuły", "_sort_pkt", "Gracz"], ascending=[False, True, True]
     )
-    df_pudlo.insert(0, "#", range(1, len(df_pudlo) + 1))
-    st.dataframe(df_pudlo, use_container_width=True, hide_index=True)
+    df_pudlo = dodaj_miejsca_ex_aequo(df_pudlo, ["Tytuły", "_sort_pkt"])
+    df_pudlo = df_pudlo.drop(columns=["_sort_pkt"])
+    st.dataframe(
+        df_pudlo,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Tytuły": st.column_config.NumberColumn(
+                label="Tytuły ★",
+                help="Liczba kolejek z najniższym wynikiem punktowym.",
+            ),
+            "Pkt w tych kolejkach": st.column_config.TextColumn(
+                label="Pkt w tych kolejkach ★",
+                help=(
+                    "2. kryterium przy remisie: niższa suma punktów daje"
+                    " wyższe miejsce."
+                ),
+            ),
+        },
+    )
 
   # --- RZAD 2: MALE PUNKTY I REKORD KOLEJKI ---
   col3, col4 = st.columns(2)
 
   with col3:
-    st.subheader("🎯 Snajper (Małe Punkty)")
+    renderuj_naglowek_sekcji(
+        "🎯 Snajper (Małe Punkty)", "ranking", "Dogrywka w tabeli #4"
+    )
     st.caption(
-        "Im niższy średni błąd bramkowy na mecz, tym bliżej rzeczywistych"
-        " wyników."
+        "Im mniej, tym lepiej. ★ Decyduje: Śr. błąd. Suma błędów i Mecze:"
+        " tylko informacyjnie."
     )
     if aktywni_ogolem:
       df_snajper = pd.DataFrame([
@@ -285,31 +444,80 @@ def render_statystyki(wszystkie_mecze):
               "Mecze": s["Mecze"],
           }
           for s in aktywni_ogolem
-      ]).sort_values(by=["Śr. błąd", "Mecze"], ascending=[True, False])
-      df_snajper.insert(0, "#", range(1, len(df_snajper) + 1))
-      st.dataframe(df_snajper, use_container_width=True, hide_index=True)
+      ]).sort_values(
+          by=["Śr. błąd", "Mecze", "Gracz"], ascending=[True, False, True]
+      )
+      df_snajper = dodaj_miejsca_ex_aequo(df_snajper, ["Śr. błąd"])
+      st.dataframe(
+          df_snajper,
+          width="stretch",
+          hide_index=True,
+          column_config={
+              "Śr. błąd": st.column_config.NumberColumn(
+                  label="Śr. błąd ★",
+                  format="%.2f",
+                  help=(
+                      "Decyduje o miejscu tutaj oraz jako 4. kryterium"
+                      " dogrywki w tabeli głównej."
+                  ),
+              ),
+              "Suma błędów": st.column_config.NumberColumn(
+                  label="Suma błędów",
+                  help="Tylko informacyjnie: nie decyduje o kolejności.",
+              ),
+              "Mecze": st.column_config.NumberColumn(
+                  label="Mecze",
+                  help=(
+                      "Tylko informacyjnie: nie decyduje o kolejności w tej"
+                      " tabeli."
+                  ),
+              ),
+          },
+      )
 
   with col4:
-    st.subheader("🔥 Rekord Kolejki (TOP 5)")
-    st.caption("Najwyższe zdobycze punktowe w jednej kolejce w tej rundzie.")
-    df_rekordy = (
-        pd.DataFrame(rekordy_kolejki)
-        .sort_values(
-            by=["Punkty", "3 pkt", "_nr_kol"], ascending=[False, False, True]
-        )
-        .head(5)
-        .drop(columns=["_nr_kol"])
+    renderuj_naglowek_sekcji(
+        "🔥 Rekord Kolejki (TOP 5)", "info", "Tylko do wglądu"
     )
-    df_rekordy.insert(0, "#", range(1, len(df_rekordy) + 1))
-    st.dataframe(df_rekordy, use_container_width=True, hide_index=True)
+    st.caption("★ Kolejność: Punkty → 3 pkt. Kolejka: tylko informacyjnie.")
+    df_rekordy = pd.DataFrame(rekordy_kolejki).sort_values(
+        by=["Punkty", "3 pkt", "_nr_kol", "Gracz"],
+        ascending=[False, False, True, True],
+    )
+    df_rekordy = dodaj_miejsca_ex_aequo(df_rekordy, ["Punkty", "3 pkt"])
+    df_rekordy = df_rekordy[df_rekordy["#"] <= 5].drop(columns=["_nr_kol"])
+    st.dataframe(
+        df_rekordy,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Kolejka": st.column_config.TextColumn(
+                label="Kolejka",
+                help="Tylko informacyjnie: kiedy padł wynik.",
+            ),
+            "Punkty": st.column_config.NumberColumn(
+                label="Punkty ★",
+                help="1. kryterium w tym rankingu.",
+            ),
+            "3 pkt": st.column_config.NumberColumn(
+                label="3 pkt ★",
+                help="2. kryterium przy remisie punktowym.",
+            ),
+        },
+    )
 
   # --- RZAD 3: TABELA FORMY I SKUTECZNOSC ---
   col5, col6 = st.columns(2)
 
   with col5:
     etykieta_formy = ", ".join(f"{k}." for k in ostatnie_3)
-    st.subheader("📈 Tabela Formy (Ostatnie 3 kolejki)")
-    st.caption(f"Uwzględnione kolejki: {etykieta_formy}")
+    renderuj_naglowek_sekcji(
+        "📈 Tabela Formy (Ostatnie 3 kolejki)", "info", "Tylko do wglądu"
+    )
+    st.caption(
+        f"Kolejki: {etykieta_formy} ★ Decyduje: Punkty. Mecze: tylko"
+        " informacyjnie."
+    )
     df_forma = pd.DataFrame([
         {
             "Gracz": s["Gracz"],
@@ -317,14 +525,35 @@ def render_statystyki(wszystkie_mecze):
             "Mecze": s["Mecze_3"],
         }
         for s in stats.values()
-    ]).sort_values(by=["Punkty", "Mecze"], ascending=[False, False])
-    df_forma.insert(0, "#", range(1, len(df_forma) + 1))
-    st.dataframe(df_forma, use_container_width=True, hide_index=True)
+    ]).sort_values(
+        by=["Punkty", "Mecze", "Gracz"], ascending=[False, False, True]
+    )
+    df_forma = dodaj_miejsca_ex_aequo(df_forma, ["Punkty"])
+    st.dataframe(
+        df_forma,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Punkty": st.column_config.NumberColumn(
+                label="Punkty ★",
+                help="Suma punktów z ostatnich 3 rozegranych kolejek.",
+            ),
+            "Mecze": st.column_config.NumberColumn(
+                label="Mecze",
+                help=(
+                    "Tylko informacyjnie: nie decyduje o kolejności w tej"
+                    " tabeli."
+                ),
+            ),
+        },
+    )
 
   with col6:
-    st.subheader("📊 Skuteczność (Średnia pkt/mecz)")
+    renderuj_naglowek_sekcji(
+        "📊 Skuteczność (Średnia pkt/mecz)", "info", "Tylko do wglądu"
+    )
     st.caption(
-        "Ranking wyrównujący szanse przy różnej liczbie wytypowanych meczów."
+        "★ Decyduje: Śr. pkt/mecz. Punkty i Mecze: tylko informacyjnie."
     )
     if aktywni_ogolem:
       df_skut = pd.DataFrame([
@@ -336,17 +565,44 @@ def render_statystyki(wszystkie_mecze):
           }
           for s in aktywni_ogolem
       ]).sort_values(
-          by=["Śr. pkt/mecz", "Punkty"], ascending=[False, False]
+          by=["Śr. pkt/mecz", "Punkty", "Gracz"], ascending=[False, False, True]
       )
-      df_skut.insert(0, "#", range(1, len(df_skut) + 1))
-      st.dataframe(df_skut, use_container_width=True, hide_index=True)
+      df_skut = dodaj_miejsca_ex_aequo(df_skut, ["Śr. pkt/mecz"])
+      st.dataframe(
+          df_skut,
+          width="stretch",
+          hide_index=True,
+          column_config={
+              "Śr. pkt/mecz": st.column_config.NumberColumn(
+                  label="Śr. pkt/mecz ★",
+                  format="%.2f",
+                  help="Decyduje o kolejności w tym rankingu.",
+              ),
+              "Punkty": st.column_config.NumberColumn(
+                  label="Punkty",
+                  help="Tylko informacyjnie: nie decyduje o kolejności.",
+              ),
+              "Mecze": st.column_config.NumberColumn(
+                  label="Mecze",
+                  help=(
+                      "Tylko informacyjnie: nie decyduje o kolejności w tej"
+                      " tabeli."
+                  ),
+              ),
+          },
+      )
 
   # --- RZAD 4: KROL REMISOW I NAJDLUZSZA SERIA ---
   col7, col8 = st.columns(2)
 
   with col7:
-    st.subheader("🤝 Król Remisów")
-    st.caption("Liczba poprawnie wyczutych remisów (za 1 pkt lub 3 pkt).")
+    renderuj_naglowek_sekcji(
+        "🤝 Król Remisów", "info", "Tylko do wglądu"
+    )
+    st.caption(
+        "Remisy za 1 lub 3 pkt. ★ Decyduje: Trafione remisy. Mecze: tylko"
+        " informacyjnie."
+    )
     df_remisy = pd.DataFrame([
         {
             "Gracz": s["Gracz"],
@@ -355,14 +611,36 @@ def render_statystyki(wszystkie_mecze):
         }
         for s in stats.values()
     ]).sort_values(
-        by=["Trafione remisy", "Mecze"], ascending=[False, False]
+        by=["Trafione remisy", "Mecze", "Gracz"], ascending=[False, False, True]
     )
-    df_remisy.insert(0, "#", range(1, len(df_remisy) + 1))
-    st.dataframe(df_remisy, use_container_width=True, hide_index=True)
+    df_remisy = dodaj_miejsca_ex_aequo(df_remisy, ["Trafione remisy"])
+    st.dataframe(
+        df_remisy,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Trafione remisy": st.column_config.NumberColumn(
+                label="Trafione remisy ★",
+                help="Decyduje o kolejności w tym rankingu.",
+            ),
+            "Mecze": st.column_config.NumberColumn(
+                label="Mecze",
+                help=(
+                    "Tylko informacyjnie: nie decyduje o kolejności w tej"
+                    " tabeli."
+                ),
+            ),
+        },
+    )
 
   with col8:
-    st.subheader("⚡ Najdłuższa Seria")
-    st.caption("Najwięcej wytypowanych meczów z rzędu ze zdobytym min. 1 pkt.")
+    renderuj_naglowek_sekcji(
+        "⚡ Najdłuższa Seria", "info", "Tylko do wglądu"
+    )
+    st.caption(
+        "Mecze z rzędu z min. 1 pkt. ★ Kolejność: Rekord serii → Aktualna"
+        " seria."
+    )
     df_seria = pd.DataFrame([
         {
             "Gracz": s["Gracz"],
@@ -371,7 +649,24 @@ def render_statystyki(wszystkie_mecze):
         }
         for s in stats.values()
     ]).sort_values(
-        by=["Rekord serii", "Aktualna seria"], ascending=[False, False]
+        by=["Rekord serii", "Aktualna seria", "Gracz"],
+        ascending=[False, False, True],
     )
-    df_seria.insert(0, "#", range(1, len(df_seria) + 1))
-    st.dataframe(df_seria, use_container_width=True, hide_index=True)
+    df_seria = dodaj_miejsca_ex_aequo(
+        df_seria, ["Rekord serii", "Aktualna seria"]
+    )
+    st.dataframe(
+        df_seria,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Rekord serii": st.column_config.NumberColumn(
+                label="Rekord serii ★",
+                help="1. kryterium: najdłuższa passa meczów z punktami.",
+            ),
+            "Aktualna seria": st.column_config.NumberColumn(
+                label="Aktualna seria ★",
+                help="2. kryterium przy remisie: obecna aktywna passa.",
+            ),
+        },
+    )
