@@ -88,4 +88,4 @@ def render_ranking(wszystkie_mecze):
       if (gole_h is None or gole_a is None) and ":" in wynik_str:
         parts = wynik_str.split(":")
         try:
-          gole_h = int(parts[0].strip
+          gole_h = int(parts[0].strip())
