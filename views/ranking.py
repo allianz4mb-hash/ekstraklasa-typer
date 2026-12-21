@@ -89,3 +89,59 @@ def render_ranking(wszystkie_mecze):
         parts = wynik_str.split(":")
         try:
           gole_h = int(parts[0].strip())
+          gole_a = int(parts[1].strip())
+        except Exception:
+          pass
+
+      typ_h = t.get("typ_gospodarze")
+      typ_a = t.get("typ_goscie")
+
+      if (
+          gole_h is not None
+          and gole_a is not None
+          and typ_h is not None
+          and typ_a is not None
+      ):
+        try:
+          typ_h_int, typ_a_int = int(typ_h), int(typ_a)
+          gole_h_int, gole_a_int = int(gole_h), int(gole_a)
+        except (ValueError, TypeError):
+          continue
+
+        pts = oblicz_punkty_za_mecz(
+            typ_h_int, typ_a_int, gole_h_int, gole_a_int
+        )
+        blad = abs(typ_h_int - gole_h_int) + abs(typ_a_int - gole_a_int)
+
+        statystyki[nick]["Mecze"] += 1
+        statystyki[nick]["Punkty"] += pts
+        statystyki[nick]["Suma_Bledow"] += blad
+
+        if pts == 3:
+          statystyki[nick]["Dokładne"] += 1
+        elif pts == 1:
+          statystyki[nick]["Trafione"] += 1
+
+        nr_kolejki = utils.wyciagnij_numer_kolejki(mecz.get("kolejka"))
+        rozegrane_kolejki_set.add(nr_kolejki)
+
+        if nr_kolejki not in punkty_w_kolejce:
+          punkty_w_kolejce[nr_kolejki] = {}
+          mecze_w_kolejce[nr_kolejki] = {}
+
+        punkty_w_kolejce[nr_kolejki][nick] = (
+            punkty_w_kolejce[nr_kolejki].get(nick, 0) + pts
+        )
+        mecze_w_kolejce[nr_kolejki][nick] = (
+            mecze_w_kolejce[nr_kolejki].get(nick, 0) + 1
+        )
+
+  # Kolejki posortowane od najnowszej do najstarszej
+  rozegrane_kolejki = sorted(rozegrane_kolejki_set, reverse=True)
+
+  # Zliczanie tytulow Turbokozaka Kolejki
+  for nr_kol in rozegrane_kolejki:
+    aktywni = {
+        g: punkty_w_kolejce[nr_kol].get(g, 0)
+        for g in gracze
+        if mecze_w_kolejce[nr_kol].get(g, 0
