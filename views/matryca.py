@@ -9,6 +9,15 @@ def formatuj_nazwe_kolejki(kolejka_raw):
   return f"{num}. Kolejka PKO BP Ekstraklasy"
 
 
+def formatuj_termin_krotki(data_str):
+  """Zwraca krótki skrót dnia tygodnia i godzinę w czasie polskim (np. Pt 18:00)."""
+  dt_pl = utils.pobierz_czas_pl(data_str)
+  if not dt_pl:
+    return "-"
+  dni = ["Pn", "Wt", "Śr", "Cz", "Pt", "Sb", "Nd"]
+  return f"{dni[dt_pl.weekday()]} {dt_pl.strftime('%H:%M')}"
+
+
 def render_matryca(wszystkie_mecze, zalogowany_gracz):
   st.header("👁️ Podgląd Typów Rywali / Matryca Kolejki")
 
@@ -39,9 +48,10 @@ def render_matryca(wszystkie_mecze, zalogowany_gracz):
       key="matryca_kolejka",
   )
 
-  mecze_w_kolejce = [
-      m for m in wszystkie_mecze if m["kolejka"] == wybrana_kolejka_raw
-  ]
+  mecze_w_kolejce = sorted(
+      [m for m in wszystkie_mecze if m["kolejka"] == wybrana_kolejka_raw],
+      key=lambda m: str(m.get("data_meczu") or ""),
+  )
   wszystkie_typy = database.pobierz_wszystkie_typy()
   lista_graczy = database.pobierz_liste_graczy()
 
@@ -63,6 +73,7 @@ def render_matryca(wszystkie_mecze, zalogowany_gracz):
   for mecz in mecze_w_kolejce:
     mecz_id = mecz["id"]
     mecz_nazwa = f"{mecz['gospodarze']} - {mecz['goscie']}"
+    termin_str = formatuj_termin_krotki(mecz.get("data_meczu"))
     status_meczu = str(mecz.get("status", "")).upper()
 
     mecz_przelozony = status_meczu == "PPD"
@@ -94,7 +105,11 @@ def render_matryca(wszystkie_mecze, zalogowany_gracz):
           mecz.get("data_meczu"), mecz.get("status")
       )
 
-    row = {"Mecz": mecz_nazwa, "Wynik końcowy": wynik_real}
+    row = {
+        "Mecz": mecz_nazwa,
+        "Termin": termin_str,
+        "Wynik końcowy": wynik_real,
+    }
 
     for gracz in lista_graczy:
       typ = mapa_typow.get((str(gracz).strip(), str(mecz_id)))
