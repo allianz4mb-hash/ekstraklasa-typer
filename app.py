@@ -7,6 +7,7 @@ from views.matryca import render_matryca
 from views.profil import render_profil
 from views.ranking import render_ranking
 from views.regulamin import render_regulamin
+from views.statystyki import render_statystyki
 from views.typowanie import render_typowanie
 
 st.set_page_config(
@@ -198,6 +199,7 @@ lista_zakladek = [
     "🎯 Formularz Typowania",
     "🏆 Tabela / Ranking",
     "👁️ Podgląd Typów",
+    "📊 Statystyki",
     "⚙️ Profil",
     "📜 Regulamin",
 ]
@@ -217,14 +219,17 @@ with tabs[2]:
   render_matryca(wszystkie_mecze, wybrany_gracz)
 
 with tabs[3]:
-  render_profil(wybrany_gracz, wszystkie_mecze)
+  render_statystyki(wszystkie_mecze)
 
 with tabs[4]:
+  render_profil(wybrany_gracz, wszystkie_mecze)
+
+with tabs[5]:
   render_regulamin()
 
 # --- ZAKŁADKA SKŁADEK DLA ADMINA ---
 if wybrany_gracz == "Mateusz":
-  with tabs[5]:
+  with tabs[6]:
     st.header("💰 Zarządzanie Wpłatami na Nagrody")
     st.markdown("---")
 
