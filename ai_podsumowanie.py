@@ -7,7 +7,7 @@ import streamlit as st
 import utils
 from views.ranking import oblicz_punkty_za_mecz, wylicz_klasyfikacje
 
-GEMINI_BASE_URL = "[https://generativelanguage.googleapis.com/v1beta](https://generativelanguage.googleapis.com/v1beta)"
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 PREFEROWANY_MODEL = "models/gemini-3.5-flash-lite"
 
 WYKLUCZONE_SLOWA_MODELU = (
