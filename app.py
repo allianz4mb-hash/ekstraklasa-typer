@@ -3,7 +3,9 @@ from zoneinfo import ZoneInfo
 import api
 import database
 import streamlit as st
+from views.admin import render_admin
 from views.matryca import render_matryca
+from views.prasowka import render_prasowka
 from views.profil import render_profil
 from views.ranking import render_ranking
 from views.regulamin import render_regulamin
@@ -108,7 +110,7 @@ if not st.session_state["zalogowany_gracz"]:
           key="login_pin",
       )
 
-      if st.button("🔑 Zaloguj się", use_container_width=True):
+      if st.button("🔑 Zaloguj się", width="stretch"):
         if database.weryfikuj_pin_gracza(
             wybrany_gracz_do_logowania, wpisany_pin
         ):
@@ -139,7 +141,7 @@ if not st.session_state["zalogowany_gracz"]:
         key="reg_pin_repeat",
     )
 
-    if st.button("✨ Zarejestruj się", use_container_width=True):
+    if st.button("✨ Zarejestruj się", width="stretch"):
       if not nowy_nick.strip():
         st.error("Podaj swój nick!")
       elif not nowy_pin.strip():
@@ -162,7 +164,7 @@ else:
   wybrany_gracz = st.session_state["zalogowany_gracz"]
   st.sidebar.success(f"Zalogowany jako: **{wybrany_gracz}**")
 
-  if st.sidebar.button("🚪 Wyloguj się", use_container_width=True):
+  if st.sidebar.button("🚪 Wyloguj się", width="stretch"):
     st.session_state["zalogowany_gracz"] = None
     st.rerun()
 
@@ -174,7 +176,7 @@ if wybrany_gracz == "Mateusz":
   st.sidebar.subheader("⚙️ Zarządzanie ligą")
 
   if st.sidebar.button(
-      "🔄 Wymuś synchronizację z API", use_container_width=True
+      "🔄 Wymuś synchronizację z API", width="stretch"
   ):
     st.cache_data.clear()
     with st.spinner("Pobieranie terminarza Ekstraklasy..."):
@@ -200,12 +202,13 @@ lista_zakladek = [
     "🏆 Tabela / Ranking",
     "👁️ Podgląd Typów",
     "📊 Statystyki",
+    "📰 Prasówka",
     "⚙️ Profil",
     "📜 Regulamin",
 ]
 
 if wybrany_gracz == "Mateusz":
-  lista_zakladek.append("💰 Składki (Admin)")
+  lista_zakladek.append("🛠️ Admin")
 
 tabs = st.tabs(lista_zakladek)
 
@@ -222,61 +225,14 @@ with tabs[3]:
   render_statystyki(wszystkie_mecze)
 
 with tabs[4]:
-  render_profil(wybrany_gracz, wszystkie_mecze)
+  render_prasowka()
 
 with tabs[5]:
+  render_profil(wybrany_gracz, wszystkie_mecze)
+
+with tabs[6]:
   render_regulamin()
 
-# --- ZAKŁADKA SKŁADEK DLA ADMINA ---
 if wybrany_gracz == "Mateusz":
-  with tabs[6]:
-    st.header("💰 Zarządzanie Wpłatami na Nagrody")
-    st.markdown("---")
-
-    statusy_wplat = database.pobierz_status_wplat()
-    wszyscy = database.pobierz_liste_graczy()
-
-    if not wszyscy:
-      st.info("Brak graczy w bazie danych.")
-    else:
-      oplaceni_count = sum(1 for g in wszyscy if statusy_wplat.get(g, False))
-      total_count = len(wszyscy)
-      zebrana_kwota = oplaceni_count * 100
-      pelna_pula = total_count * 100
-
-      col_k1, col_k2 = st.columns(2)
-      with col_k1:
-        st.metric("👥 Status wpłat", f"{oplaceni_count} / {total_count} graczy")
-      with col_k2:
-        st.metric("💵 Zebrana pula", f"{zebrana_kwota} zł / {pelna_pula} zł")
-
-      st.markdown("---")
-      st.subheader("Lista uczestników:")
-
-      nowe_stany = {}
-      with st.form("form_wplaty"):
-        cols = st.columns(2)
-        for i, gracz in enumerate(wszyscy):
-          c = cols[i % 2]
-          obecny_stan = statusy_wplat.get(gracz, False)
-          etykieta = (
-              f"✅ **{gracz}** (Opłacono)"
-              if obecny_stan
-              else f"⏳ **{gracz}** (Oczekuje na wpłatę)"
-          )
-          nowe_stany[gracz] = c.checkbox(
-              etykieta, value=obecny_stan, key=f"wplata_{gracz}"
-          )
-
-        st.markdown("<br>", unsafe_allow_html=True)
-        btn_zapisz_wplaty = st.form_submit_button(
-            "💾 Zapisz zmiany wpłat", type="primary", use_container_width=True
-        )
-
-        if btn_zapisz_wplaty:
-          sukces = database.zapisz_status_wplat(nowe_stany)
-          if sukces:
-            st.success("✅ Zaktualizowano statusy wpłat w bazie!")
-            st.rerun()
-          else:
-            st.error("❌ Błąd zapisu do bazy.")
+  with tabs[7]:
+    render_admin(wszystkie_mecze)
