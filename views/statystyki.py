@@ -365,4 +365,13 @@ def render_statystyki(wszystkie_mecze):
     st.caption("Najwięcej wytypowanych meczów z rzędu ze zdobytym min. 1 pkt.")
     df_seria = pd.DataFrame([
         {
-            "Gr
+            "Gracz": s["Gracz"],
+            "Rekord serii": s["Max_Seria"],
+            "Aktualna seria": s["Aktualna_Seria"],
+        }
+        for s in stats.values()
+    ]).sort_values(
+        by=["Rekord serii", "Aktualna seria"], ascending=[False, False]
+    )
+    df_seria.insert(0, "#", range(1, len(df_seria) + 1))
+    st.dataframe(df_seria, use_container_width=True, hide_index=True)
