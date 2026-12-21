@@ -92,39 +92,61 @@ def _ocen_model_gemini(nazwa_modelu):
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def pobierz_dostepne_modele_gemini(api_key):
-  """Pobiera z Google AI Studio aktualną listę modeli tekstowych obsługujących generateContent."""
+def _pobierz_modele_z_api(api_key):
+  """Pobiera listę modeli i rzuca wyjątek przy błędzie, aby cache nie zapisywał pustej listy."""
+  resp = requests.get(
+      f"{GEMINI_BASE_URL}/models",
+      headers={"x-goog-api-key": api_key},
+      params={"pageSize": 200},
+      timeout=15,
+  )
+  if resp.status_code != 200:
+    try:
+      msg = resp.json().get("error", {}).get("message", resp.text[:250])
+    except Exception:
+      msg = resp.text[:250]
+    raise RuntimeError(f"HTTP {resp.status_code}: {msg}")
+
+  dane = resp.json()
+  modele = []
+  for item in dane.get("models", []):
+    nazwa = str(item.get("name", ""))
+    metody = item.get("supportedGenerationMethods", []) or []
+    if "generateContent" not in metody:
+      continue
+    low = nazwa.lower()
+    if not low.startswith("models/gemini-"):
+      continue
+    if any(slowo in low for slowo in WYKLUCZONE_SLOWA_MODELU):
+      continue
+    modele.append(nazwa)
+
+  if not modele:
+    raise RuntimeError(
+        "API nie zwróciło żadnego pasującego modelu tekstowego Gemini."
+    )
+
+  modele.sort(key=_ocen_model_gemini, reverse=True)
+  return modele
+
+
+def pobierz_dostepne_modele_gemini(api_key, pokaz_blad=True):
+  """Zwraca listę modeli Gemini; przy błędzie pokazuje powód i daje model domyślny."""
   if not api_key:
     return []
 
   try:
-    resp = requests.get(
-        f"{GEMINI_BASE_URL}/models",
-        headers={"x-goog-api-key": api_key},
-        params={"pageSize": 200},
-        timeout=15,
-    )
-    if resp.status_code != 200:
-      return []
+    return list(_pobierz_modele_z_api(api_key))
+  except Exception as e:
+    if pokaz_blad:
+      st.warning(
+          f"Nie udało się odświeżyć listy modeli z API ({e}). Ustawiam"
+          f" domyślny model `{PREFEROWANY_MODEL}`."
+      )
+    return [PREFEROWANY_MODEL]
 
-    dane = resp.json()
-    modele = []
-    for item in dane.get("models", []):
-      nazwa = str(item.get("name", ""))
-      metody = item.get("supportedGenerationMethods", []) or []
-      if "generateContent" not in metody:
-        continue
-      low = nazwa.lower()
-      if not low.startswith("models/gemini-"):
-        continue
-      if any(slowo in low for slowo in WYKLUCZONE_SLOWA_MODELU):
-        continue
-      modele.append(nazwa)
 
-    modele.sort(key=_ocen_model_gemini, reverse=True)
-    return modele
-  except Exception:
-    return []
+pobierz_dostepne_modele_gemini.clear = _pobierz_modele_z_api.clear
 
 
 def _wyciagnij_gole(mecz):
@@ -841,12 +863,14 @@ def generuj_prasowke_ai(
         "Brak klucza GEMINI_API_KEY w Streamlit Secrets.",
     )
 
-  dostepne = pobierz_dostepne_modele_gemini(api_key)
+  dostepne = pobierz_dostepne_modele_gemini(api_key, pokaz_blad=False)
   kandydaci_modeli = []
 
   if model_name:
     pelna = (
-        model_name if model_name.startswith("models/") else f"models/{model_name}"
+        model_name
+        if model_name.startswith("models/")
+        else f"models/{model_name}"
     )
     kandydaci_modeli.append(pelna)
   for m in dostepne:
@@ -854,13 +878,7 @@ def generuj_prasowke_ai(
       kandydaci_modeli.append(m)
 
   if not kandydaci_modeli:
-    return (
-        False,
-        "",
-        "",
-        "Nie udało się pobrać listy modeli z Google AI Studio. Sprawdź klucz"
-        " API w Streamlit Secrets.",
-    )
+    kandydaci_modeli = [PREFEROWANY_MODEL]
 
   # Maksymalnie 2 próby: wybrany model + 1 model zapasowy na wypadek timeoutu / 429 / 503
   kandydaci_modeli = kandydaci_modeli[:2]
