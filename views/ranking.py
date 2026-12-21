@@ -1,60 +1,7 @@
-from datetime import datetime
-import re
-from zoneinfo import ZoneInfo
 import database
 import pandas as pd
 import streamlit as st
-
-
-def wyciągnij_numer_kolejki(kolejka_raw):
-  if not kolejka_raw:
-    return 1
-  cyfry = re.findall(r"\d+", str(kolejka_raw))
-  return int(cyfry[0]) if cyfry else 1
-
-
-def wyznacz_aktualna_kolejke(wszystkie_mecze):
-  """Odporna logika wyznaczania kolejki - ignoruje przestarzałe lub odległe mecze przełożone."""
-  if not wszystkie_mecze:
-    return "1"
-
-  teraz = datetime.now(ZoneInfo("Europe/Warsaw"))
-  kolejki_przyszle = {}
-
-  for m in wszystkie_mecze:
-    status = str(m.get("status", "")).upper()
-    if status in ["FT", "PPD"]:
-      continue
-
-    data_str = m.get("data_meczu", "")
-    dt = None
-    if data_str:
-      try:
-        val_str = str(data_str)
-        if val_str.endswith("Z"):
-          val_str = val_str[:-1] + "+00:00"
-        dt = datetime.fromisoformat(val_str).astimezone(
-            ZoneInfo("Europe/Warsaw")
-        )
-      except Exception:
-        dt = None
-
-    if dt and dt >= teraz:
-      nr = wyciągnij_numer_kolejki(m.get("kolejka"))
-      if nr not in kolejki_przyszle:
-        kolejki_przyszle[nr] = []
-      kolejki_przyszle[nr].append(dt)
-
-  if kolejki_przyszle:
-    najblizszy_nr = min(
-        kolejki_przyszle.keys(), key=lambda k: min(kolejki_przyszle[k])
-    )
-    return str(najblizszy_nr)
-
-  wszystkie_nry = [
-      wyciągnij_numer_kolejki(m.get("kolejka")) for m in wszystkie_mecze
-  ]
-  return str(max(wszystkie_nry)) if wszystkie_nry else "1"
+import utils
 
 
 def oblicz_punkty_za_mecz(typ_h, typ_a, wynik_h, wynik_a):
@@ -98,8 +45,8 @@ def render_ranking(wszystkie_mecze):
     st.info("Brak zarejestrowanych graczy w bazie.")
     return
 
-  mapa_meczow = {m["id"]: m for m in wszystkie_mecze}
-  aktualna_kolejka_nr = wyznacz_aktualna_kolejke(wszystkie_mecze)
+  mapa_meczow = {str(m["id"]): m for m in wszystkie_mecze}
+  aktualna_kolejka_nr = utils.wyznacz_aktualna_kolejke(wszystkie_mecze)
 
   statystyki = {
       g: {
@@ -115,7 +62,7 @@ def render_ranking(wszystkie_mecze):
 
   for t in wszystkie_typy:
     nick = t.get("gracz_nick")
-    mecz_id = t.get("mecz_id")
+    mecz_id = str(t.get("mecz_id"))
 
     if nick not in statystyki:
       continue
