@@ -45,7 +45,9 @@ def pobierz_mecze_ekstraklasy(league_id: int = 90990, season: int = 2026):
         "offset": offset,
     }
     try:
-      response = requests.get(url, headers=get_headers(), params=params)
+      response = requests.get(
+          url, headers=get_headers(), params=params, timeout=10
+      )
 
       if response.status_code == 200:
         pobrana_paczka = response.json().get("data", [])
@@ -73,6 +75,9 @@ def pobierz_mecze_ekstraklasy(league_id: int = 90990, season: int = 2026):
             f"Błąd pobierania meczów ({response.status_code}): {response.text}"
         )
         break
+    except requests.exceptions.Timeout:
+      st.warning("⏱️ Serwer z wynikami nie odpowiedział w ciągu 10 sekund. Spróbuj odświeżyć za chwilę.")
+      break
     except Exception as e:
       st.error(f"Błąd połączenia z API: {e}")
       break
